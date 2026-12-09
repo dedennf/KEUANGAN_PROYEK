@@ -30,17 +30,26 @@ Pertama kali, klik **"Coba dengan data contoh"** di Dashboard untuk melihat cont
 | Laporan | Ringkasan, rekap per proyek, rekap per kategori + grafik, buku kas dengan saldo berjalan, peringatan pengeluaran tanpa nota, lampiran foto nota, kolom tanda tangan. **Cetak / Simpan PDF** dan **Ekspor CSV** |
 | Pengaturan | Kop laporan, nama penandatangan, daftar kategori, **backup/restore** (termasuk foto) |
 
-## Penyimpanan Data
+## Penyimpanan Data (2 mode)
 
-Data tersimpan di **IndexedDB** browser pada perangkat yang dipakai (offline, privat).
-Gunakan menu **Pengaturan → Download Backup** secara rutin, dan **Restore** untuk memindahkan data ke perangkat lain.
+| Mode | Data transaksi | Foto nota | Cocok untuk |
+|---|---|---|---|
+| 💾 **Lokal** (bawaan) | IndexedDB browser | IndexedDB browser | Coba-coba, satu perangkat, offline |
+| ☁️ **Google Sheets** | Google Spreadsheet Anda | Google Drive Anda (folder per proyek) | Banyak perangkat / banyak orang |
+
+Cara menghubungkan ke Google Sheets: **[docs/PANDUAN_GOOGLE_SHEETS.md](docs/PANDUAN_GOOGLE_SHEETS.md)**
+(singkatnya: tempel `apps-script/Code.gs` ke Apps Script spreadsheet, deploy sebagai Web App, lalu isi URL + TOKEN di menu Pengaturan).
+
+Di kedua mode, menu **Pengaturan → Download Backup** menghasilkan file `.json` berisi semua data dan foto nota.
 
 ## Struktur File
 
 ```
 index.html        halaman utama
 css/style.css     tampilan + gaya cetak laporan (A4)
-js/db.js          lapisan penyimpanan IndexedDB
+js/db.js          lapisan penyimpanan (mode Lokal & Google Sheets)
+apps-script/Code.gs  server Google Apps Script (Sheets + Drive)
 js/app.js         logika aplikasi (proyek, transaksi, nota, laporan)
 docs/RANCANGAN.md dokumen rancangan
+docs/PANDUAN_GOOGLE_SHEETS.md  panduan koneksi Google Sheets
 ```

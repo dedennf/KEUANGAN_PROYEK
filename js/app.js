@@ -165,10 +165,8 @@ function formProyek(p = {}) {
 async function hapusProyek(id) {
   const trx = S.transaksi.filter((t) => t.proyekId === id);
   if (!confirm(`Hapus proyek ini beserta ${trx.length} transaksi dan nota-notanya? Tindakan ini tidak bisa dibatalkan.`)) return;
-  for (const t of trx) {
-    for (const l of lampiranTrx(t.id)) await DB.del('lampiran', l.id);
-    await DB.del('transaksi', t.id);
-  }
+  await DB.delMany('lampiran', S.lampiranMeta.filter((l) => trx.some((t) => t.id === l.transaksiId)).map((l) => l.id));
+  await DB.delMany('transaksi', trx.map((t) => t.id));
   await DB.del('proyek', id);
   await muat();
   toast('Proyek dihapus');
@@ -238,7 +236,7 @@ async function formTransaksi(t = {}, presetProyek) {
   $('#fileNota').onchange = async (e) => {
     for (const file of e.target.files) {
       if (file.size > 15 * 1024 * 1024) { toast(`${file.name} terlalu besar (maks 15 MB)`); continue; }
-      baru.push(await bacaFile(file));
+      baru.push({ id: uid(), ...(await bacaFile(file)) });
     }
     e.target.value = '';
     gambarThumbs();
@@ -252,13 +250,19 @@ async function formTransaksi(t = {}, presetProyek) {
     if (!jumlah) { toast('Jumlah harus lebih dari 0'); return; }
     const obj = { ...t, ...d, jumlah, id: t.id || uid(), diubah: Date.now() };
     if (!t.id) obj.dibuat = Date.now();
-    await DB.put('transaksi', obj);
-    for (const id of dihapus) await DB.del('lampiran', id);
-    for (const b of baru) await DB.put('lampiran', { id: uid(), transaksiId: obj.id, proyekId: obj.proyekId, ...b, dibuat: Date.now() });
-    // sinkronkan proyekId lampiran lama bila proyek diganti
-    if (t.id && t.proyekId !== obj.proyekId) {
-      for (const m of lampiranTrx(t.id)) { const l = await DB.get('lampiran', m.id); if (l) await DB.put('lampiran', { ...l, proyekId: obj.proyekId }); }
-    }
+    const btn = $('button.primary', f);
+    btn.disabled = true; btn.textContent = 'Menyimpan...';
+    try {
+      await DB.put('transaksi', obj);
+      await DB.delMany('lampiran', [...dihapus]);
+      const dasar = `${obj.tanggal} ${obj.noNota || obj.uraian}`.replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 60).trim();
+      await DB.putMany('lampiran', baru.map((b, i) => ({ ...b, transaksiId: obj.id, proyekId: obj.proyekId,
+        nama: `${dasar}${baru.length > 1 ? ' (' + (i + 1) + ')' : ''}.${b.nama.split('.').pop()}`, dibuat: Date.now() + i })));
+      // sinkronkan proyekId lampiran lama bila proyek diganti
+      if (t.id && t.proyekId !== obj.proyekId) {
+        await DB.putMany('lampiran', lampiranTrx(t.id).filter((m) => !dihapus.has(m.id)).map((m) => ({ ...m, proyekId: obj.proyekId })));
+      }
+    } finally { btn.disabled = false; btn.textContent = 'Simpan'; }
     await muat();
     tutupModal();
     toast('Transaksi disimpan');
@@ -268,7 +272,7 @@ async function formTransaksi(t = {}, presetProyek) {
 
 async function hapusTransaksi(id) {
   if (!confirm('Hapus transaksi ini beserta notanya?')) return;
-  for (const l of lampiranTrx(id)) await DB.del('lampiran', l.id);
+  await DB.delMany('lampiran', lampiranTrx(id).map((l) => l.id));
   await DB.del('transaksi', id);
   await muat();
   toast('Transaksi dihapus');
@@ -622,12 +626,45 @@ Pages.pengaturan = () => {
         <button class="btn primary">Simpan Pengaturan</button>
       </form>
     </div>
+    <div class="card" id="cardKoneksi"><h3>Penyimpanan Database</h3>
+      ${(() => {
+        const c = Koneksi.get();
+        return `
+        <p>Mode saat ini: <b>${c.mode === 'gsheet' ? '☁️ Google Sheets + Google Drive' : '💾 Lokal (hanya di browser perangkat ini)'}</b></p>
+        <p class="small muted">Dengan Google Sheets, data transaksi tersimpan di spreadsheet milik Anda dan foto nota di Google Drive. Data bisa dibuka dari HP/laptop mana pun dan oleh beberapa orang. Cara memasang: lihat <a href="docs/PANDUAN_GOOGLE_SHEETS.md" target="_blank">Panduan Google Sheets</a>.</p>
+        <details class="panduan"><summary><b>📘 Langkah memasang Google Sheets (±10 menit, sekali saja)</b></summary>
+          <ol>
+            <li>Buka <a href="https://sheets.new" target="_blank">sheets.new</a> untuk membuat Google Spreadsheet baru, beri nama misalnya <i>Keuangan Proyek</i>.</li>
+            <li>Di spreadsheet, klik menu <b>Extensions → Apps Script</b>.</li>
+            <li>Hapus semua isi <code>Code.gs</code>, lalu tempel kode dari tombol ini: <button type="button" class="btn sm" id="btnSalinKode">📋 Salin Kode Apps Script</button></li>
+            <li>Di baris <code>const TOKEN = '...'</code>, ganti dengan kode rahasia buatan Anda sendiri (contoh: <code>proyek-Bdg-2026-x7Qk</code>). Klik 💾 Simpan.</li>
+            <li>Pilih fungsi <b>setup</b> di toolbar, klik <b>Run</b>, lalu izinkan akses (Review permissions → pilih akun → Advanced → Go to project → Allow).</li>
+            <li>Klik <b>Deploy → New deployment</b>, pilih ⚙ <b>Web app</b>. Isi <i>Execute as: Me</i> dan <i>Who has access: Anyone</i>, lalu klik Deploy.</li>
+            <li>Salin <b>Web app URL</b> (berakhiran <code>/exec</code>) dan TOKEN ke kolom di bawah ini, klik <b>Tes Koneksi</b>, lalu <b>Simpan & Gunakan</b>.</li>
+            <li>Di HP/laptop lain cukup buka aplikasi ini lalu isi URL dan TOKEN yang sama.</li>
+          </ol>
+        </details>
+        <form id="fKoneksi">
+          <label>URL Web App Google Apps Script<input name="url" value="${esc(c.url)}" placeholder="https://script.google.com/macros/s/..../exec"></label>
+          <label>Kode Rahasia (TOKEN)<input name="token" type="password" value="${esc(c.token)}" autocomplete="off"></label>
+          <div class="btn-row">
+            <button type="button" class="btn" id="btnTes">🔌 Tes Koneksi</button>
+            <button class="btn primary">☁️ Simpan & Gunakan Google Sheets</button>
+            ${c.mode === 'gsheet' ? `<button type="button" class="btn" onclick="gantiMode('lokal')">💾 Kembali ke Mode Lokal</button>` : ''}
+          </div>
+        </form>
+        <p class="small" id="hasilTes"></p>
+        ${c.mode === 'gsheet' ? `<hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+          <p class="small muted">Punya data lama di mode lokal perangkat ini? Salin ke Google Sheets (data yang sudah ada di Sheets tidak dihapus).</p>
+          <button class="btn" onclick="migrasiKeSheets()">⬆ Salin Data Lokal ke Google Sheets</button>` : ''}`;
+      })()}
+    </div>
     <div class="card"><h3>Backup & Restore Data</h3>
-      <p class="muted small">Data tersimpan di browser perangkat ini. Lakukan backup rutin (termasuk foto nota) dan simpan file-nya di Google Drive / flashdisk. File backup juga dipakai untuk memindahkan data ke perangkat lain.</p>
+      <p class="muted small">${DB.remote ? 'Data tersimpan di Google Sheets & Drive. Backup tetap disarankan sebagai cadangan offline (berisi semua data + foto nota).' : 'Data tersimpan di browser perangkat ini. Lakukan backup rutin (termasuk foto nota) dan simpan file-nya di Google Drive / flashdisk. File backup juga dipakai untuk memindahkan data ke perangkat lain.'}</p>
       <div class="btn-row">
         <button class="btn primary" onclick="backup()">⬇ Download Backup (.json)</button>
         <label class="btn" style="margin:0">⬆ Restore dari Backup<input type="file" accept=".json,application/json" id="fRestore" hidden></label>
-        <button class="btn danger" onclick="hapusSemua()">Hapus Semua Data</button>
+        <button class="btn danger" onclick="hapusSemua()">Hapus Semua Data${DB.remote ? ' di Sheets' : ''}</button>
       </div>
       <p class="small muted" id="infoData"></p>
     </div>`;
@@ -642,6 +679,38 @@ Pages.pengaturan.after = async () => {
     toast('Pengaturan disimpan');
   };
   $('#fRestore').onchange = (e) => e.target.files[0] && restore(e.target.files[0]);
+  const fk = $('#fKoneksi');
+  const bacaForm = () => ({ url: fk.url.value.trim(), token: fk.token.value.trim() });
+  const tes = async () => {
+    const { url, token } = bacaForm();
+    if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url) && !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(url)) throw new Error('URL harus berupa URL Web App Google Apps Script (https://script.google.com/macros/s/.../exec)');
+    if (!token) throw new Error('Kode rahasia (TOKEN) wajib diisi');
+    $('#hasilTes').innerHTML = '⏳ Menghubungi Google...';
+    const info = await buatRemote({ url, token }).ping();
+    $('#hasilTes').innerHTML = `<span class="in">✔ Terhubung ke spreadsheet <b>${esc(info.nama)}</b></span> · <a href="${esc(info.url)}" target="_blank">Buka Spreadsheet</a> · <a href="${esc(info.folderUrl)}" target="_blank">Buka Folder Nota</a>`;
+    return info;
+  };
+  const gagal = (e) => { $('#hasilTes').innerHTML = `<span class="out">✖ ${esc(e.message)}</span>`; };
+  $('#btnTes').onclick = () => tes().catch(gagal);
+  $('#btnSalinKode').onclick = async () => {
+    try {
+      const kode = await (await fetch('apps-script/Code.gs')).text();
+      await navigator.clipboard.writeText(kode);
+      toast('Kode Apps Script disalin, tempel di Code.gs');
+    } catch { window.open('apps-script/Code.gs', '_blank'); }
+  };
+  fk.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await tes();
+      Koneksi.set({ mode: 'gsheet', ...bacaForm() });
+      toast('Terhubung ke Google Sheets');
+      await mulai();
+    } catch (err) { gagal(err); }
+  };
+  if (DB.remote) DB.ping().then((info) => {
+    if ($('#hasilTes')) $('#hasilTes').innerHTML = `<span class="in">✔ Terhubung ke <b>${esc(info.nama)}</b></span> · <a href="${esc(info.url)}" target="_blank">Buka Spreadsheet</a> · <a href="${esc(info.folderUrl)}" target="_blank">Buka Folder Nota</a>`;
+  }).catch(gagal);
   if (navigator.storage && navigator.storage.estimate) {
     const est = await navigator.storage.estimate();
     $('#infoData').textContent = `${S.proyek.length} proyek · ${S.transaksi.length} transaksi · ${S.lampiranMeta.length} nota · ruang terpakai ±${(est.usage / 1048576).toFixed(1)} MB`;
@@ -650,7 +719,10 @@ Pages.pengaturan.after = async () => {
 
 async function backup() {
   const isi = { aplikasi: 'keuangan_proyek', versi: 1, dibuat: new Date().toISOString() };
+  toast('Menyiapkan backup...');
   for (const s of DB.STORES) isi[s] = await DB.all(s);
+  // sertakan isi foto nota (pada mode Google Sheets diambil dari Drive)
+  isi.lampiran = await Promise.all(isi.lampiran.map((m) => DB.get('lampiran', m.id)));
   unduh(`backup_keuangan_proyek_${today()}.json`, JSON.stringify(isi), 'application/json');
   toast('Backup diunduh');
 }
@@ -660,11 +732,32 @@ async function restore(file) {
     const isi = JSON.parse(await file.text());
     if (isi.aplikasi !== 'keuangan_proyek') throw new Error('Bukan file backup aplikasi ini');
     if (!confirm(`Restore akan MENGGANTI semua data saat ini dengan backup tanggal ${isi.dibuat?.slice(0, 10)} (${isi.proyek.length} proyek, ${isi.transaksi.length} transaksi). Lanjutkan?`)) return;
-    for (const s of DB.STORES) { await DB.clear(s); for (const o of isi[s] || []) await DB.put(s, o); }
+    toast('Memulihkan data...');
+    for (const s of DB.STORES) { await DB.clear(s); await DB.putMany(s, (isi[s] || []).map(({ fileId, url, ...o }) => o)); }
     await muat();
     toast('Data berhasil dipulihkan');
     render();
   } catch (err) { alert('Gagal restore: ' + err.message); }
+}
+
+async function gantiMode(mode) {
+  const c = Koneksi.get();
+  if (mode === 'lokal' && !confirm('Kembali ke mode lokal? Data di Google Sheets tetap aman, tetapi aplikasi akan memakai data di browser ini.')) return;
+  Koneksi.set({ ...c, mode });
+  await mulai();
+}
+
+async function migrasiKeSheets() {
+  const L = DB.lokal;
+  const isi = {};
+  for (const s of L.STORES) isi[s] = await L.all(s);
+  if (!isi.proyek.length && !isi.transaksi.length) { toast('Tidak ada data lokal di perangkat ini'); return; }
+  if (!confirm(`Salin ${isi.proyek.length} proyek, ${isi.transaksi.length} transaksi dan ${isi.lampiran.length} nota dari perangkat ini ke Google Sheets?`)) return;
+  toast('Menyalin data, mohon tunggu...');
+  for (const s of ['setelan', 'proyek', 'transaksi', 'lampiran']) await DB.putMany(s, isi[s]);
+  await muat();
+  toast('Data lokal berhasil disalin ke Google Sheets');
+  render();
 }
 
 async function hapusSemua() {
@@ -698,13 +791,17 @@ async function isiContoh() {
     [p2, 'keluar', '2026-11-05', 'Material', 'Atap polycarbonate carport', 9800000, 'Transfer', 'PC-019', 'Toko Atap Sentosa'],
     [p2, 'masuk', '2026-11-30', 'Pelunasan', 'Pelunasan 50%', 42500000, 'Transfer', 'KW-011', 'Ibu Ratna'],
   ];
-  await DB.put('proyek', p1); await DB.put('proyek', p2);
+  toast('Menambahkan data contoh...');
+  await DB.putMany('proyek', [p1, p2]);
   let i = 0;
+  const trx = [], lamp = [];
   for (const [p, jenis, tanggal, kategori, uraian, jumlah, metode, noNota, pihak] of data) {
     const t = { id: uid(), proyekId: p.id, jenis, tanggal, kategori, uraian, jumlah, metode, noNota, pihak, dibuat: Date.now() + i++ };
-    await DB.put('transaksi', t);
-    if (noNota && jenis === 'keluar') await DB.put('lampiran', { id: uid(), transaksiId: t.id, proyekId: p.id, nama: noNota + '.jpg', tipe: 'image/jpeg', data: notaContoh(noNota, pihak, uraian, jumlah, tanggal), dibuat: Date.now() + i });
+    trx.push(t);
+    if (noNota && jenis === 'keluar') lamp.push({ id: uid(), transaksiId: t.id, proyekId: p.id, nama: `${tanggal} ${noNota}.jpg`, tipe: 'image/jpeg', data: notaContoh(noNota, pihak, uraian, jumlah, tanggal), dibuat: Date.now() + i });
   }
+  await DB.putMany('transaksi', trx);
+  await DB.putMany('lampiran', lamp);
   await muat();
   toast('Data contoh ditambahkan');
   render();
@@ -742,4 +839,45 @@ window.addEventListener('hashchange', () => { $('#sidebar').classList.remove('op
 $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
 $('#quickAdd').onclick = () => formTransaksi({}, location.hash.startsWith('#proyek/') ? location.hash.split('/')[1] : undefined);
 
-muat().then(render).catch((e) => { $('#app').innerHTML = `<div class="card out">Gagal membuka database: ${esc(e.message)}</div>`; });
+$('#syncBtn').onclick = () => sinkron(true);
+
+/* pesan error yang tidak tertangani ditampilkan ke pengguna */
+window.addEventListener('unhandledrejection', (e) => { console.error(e.reason); toast('⚠ ' + ((e.reason && e.reason.message) || e.reason)); });
+
+let terakhirSinkron = 0;
+async function sinkron(manual) {
+  if (!DB.remote) { if (manual) toast('Mode lokal: data tersimpan di perangkat ini'); return; }
+  await DB.refresh();
+  terakhirSinkron = Date.now();
+  await muat();
+  if ($('#modal').hidden) render();
+  if (manual) toast('Data terbaru dari Google Sheets dimuat');
+}
+// ambil data terbaru saat aplikasi dibuka kembali (berguna bila dipakai beberapa orang)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && DB.remote && Date.now() - terakhirSinkron > 60000) sinkron(false);
+});
+
+function tampilModeKoneksi() {
+  const c = Koneksi.get();
+  $('#modeInfo').textContent = c.mode === 'gsheet' ? '☁️ Google Sheets' : '💾 Lokal';
+  $('#syncBtn').hidden = c.mode !== 'gsheet';
+}
+
+async function mulai() {
+  const c = Koneksi.get();
+  DB.pakai(c);
+  tampilModeKoneksi();
+  $('#app').innerHTML = `<div class="empty">${c.mode === 'gsheet' ? '☁️ Mengambil data dari Google Sheets...' : 'Memuat...'}</div>`;
+  try {
+    await DB.init();
+    terakhirSinkron = Date.now();
+    await muat();
+    render();
+  } catch (e) {
+    $('#app').innerHTML = `<div class="card"><h3 class="out">Gagal memuat data</h3><p>${esc(e.message)}</p>
+      <div class="btn-row"><button class="btn primary" onclick="mulai()">Coba Lagi</button>
+      ${c.mode === 'gsheet' ? `<button class="btn" onclick="gantiMode('lokal')">Pakai Mode Lokal</button>` : ''}</div></div>`;
+  }
+}
+mulai();

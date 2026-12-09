@@ -46,7 +46,7 @@ dicetak ke PDF atau diekspor ke Excel (CSV).
 │ kode         │          │ proyekId (FK)  │          │ transaksiId  │
 │ nama         │          │ jenis masuk/   │          │ nama file    │
 │ klien        │          │   keluar       │          │ tipe (mime)  │
-│ lokasi       │          │ tanggal        │          │ data (base64)│
+│ lokasi       │          │ tanggal        │          │ fileId / url │
 │ nilaiKontrak │          │ kategori       │          │ dibuat       │
 │ anggaran     │          │ uraian         │          └──────────────┘
 │ tglMulai     │          │ jumlah         │
@@ -57,7 +57,13 @@ dicetak ke PDF atau diekspor ke Excel (CSV).
                           └────────────────┘
 ```
 
-Penyimpanan: **IndexedDB** di browser (kuat untuk foto, tidak terbatas 5 MB seperti localStorage).
+Penyimpanan (bisa dipilih di menu Pengaturan):
+
+1. **Lokal**: IndexedDB di browser (offline, satu perangkat).
+2. **Google Sheets + Google Drive**: setiap entitas menjadi satu sheet (`Proyek`, `Transaksi`,
+   `Lampiran`, `Setelan`). File nota disimpan di Drive (`Nota Keuangan Proyek/<proyek>/`) dan
+   tabel `Lampiran` menyimpan `fileId` + link-nya. Aplikasi berkomunikasi lewat Google Apps Script
+   Web App yang dilindungi TOKEN. Lihat `docs/PANDUAN_GOOGLE_SHEETS.md`.
 
 ## 5. Alur Kerja
 
@@ -85,7 +91,7 @@ Buat Proyek ──► Catat Transaksi ──► Foto/Unggah Nota ──► Dashb
 
 ## 8. Pengembangan Lanjutan (Roadmap)
 
-- Multi-user + server (Laravel/Supabase/Firebase) agar data tersinkron antar perangkat.
+- ~~Sinkron antar perangkat~~ ✅ sudah via Google Sheets + Drive.
 - Login & hak akses (admin, viewer).
 - OCR otomatis membaca nominal dari foto nota.
 - Ekspor XLSX langsung & laporan termin ke klien.
