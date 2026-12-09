@@ -107,6 +107,10 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #c9d8ff; border-c
 .panduan summary { cursor: pointer; }
 .panduan ol { padding-left: 20px; line-height: 1.7; }
 code { background: #eef1f5; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+.link-set { border: 1px dashed var(--line); border-radius: 8px; padding: 6px 12px 0; margin: 0 0 12px; }
+.link-set legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
+.input-cek { display: flex; gap: 6px; }
+.input-cek input { flex: 1; min-width: 0; }
 .empty { text-align: center; padding: 40px 10px; color: var(--muted); }
 
 .modal { position: fixed; inset: 0; background: rgba(15,23,42,.5); display: flex; align-items: flex-start; justify-content: center; padding: 40px 12px; z-index: 50; overflow-y: auto; }

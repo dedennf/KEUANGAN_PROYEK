@@ -146,20 +146,64 @@ function formProyek(p = {}) {
         <label>Target Selesai<input type="date" name="tglSelesai" value="${p.tglSelesai || ''}"></label>
       </div>
       <label>Catatan<textarea name="catatan" rows="2">${esc(p.catatan)}</textarea></label>
+      <fieldset class="link-set">
+        <legend>🔗 Link Google (opsional)</legend>
+        ${DB.remote ? '' : '<p class="small out">Link ini baru berfungsi setelah aplikasi terhubung ke Google Sheets (menu Pengaturan).</p>'}
+        <label>Link Folder Google Drive untuk upload nota proyek ini
+          <div class="input-cek"><input name="folderNota" value="${esc(p.folderNota)}" placeholder="https://drive.google.com/drive/folders/..."><button type="button" class="btn sm" data-cek="folder">Cek</button></div>
+          <span class="small muted" data-hasil="folder">Kosongkan untuk memakai folder bawaan "Nota Keuangan Proyek".</span>
+        </label>
+        <label>Link Google Sheet untuk rekap laporan proyek ini
+          <div class="input-cek"><input name="sheetLaporan" value="${esc(p.sheetLaporan)}" placeholder="https://docs.google.com/spreadsheets/d/..."><button type="button" class="btn sm" data-cek="sheet">Cek</button></div>
+          <span class="small muted" data-hasil="sheet">Rekap dikirim ke sheet ini dari menu Laporan.</span>
+        </label>
+        <p class="small muted">Folder/Sheet harus bisa diedit oleh akun Google pemilik Apps Script. Jika milik akun lain, bagikan (Share) sebagai <b>Editor</b> ke akun tersebut.</p>
+      </fieldset>
+      <p class="small out" id="errProyek"></p>
       <div class="btn-row"><button class="btn primary">Simpan</button><button type="button" class="btn" onclick="tutupModal()">Batal</button></div>
     </form>`);
   pasangFormatAngka($('#fProyek'));
+  pasangCekLink($('#fProyek'));
+  $('#fProyek').addEventListener('input', () => { $('#errProyek').textContent = ''; });
   $('#fProyek').onsubmit = async (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.target));
+    d.folderNota = d.folderNota.trim(); d.sheetLaporan = d.sheetLaporan.trim();
     const obj = { ...p, ...d, id: p.id || uid(), nilaiKontrak: parseAngka(d.nilaiKontrak), anggaran: parseAngka(d.anggaran), diubah: Date.now() };
     if (!p.id) obj.dibuat = Date.now();
-    await DB.put('proyek', obj);
+    const btn = $('#fProyek button.primary');
+    btn.disabled = true; btn.textContent = 'Menyimpan...';
+    try {
+      if (DB.remote && obj.sheetLaporan && obj.sheetLaporan !== p.sheetLaporan) await DB.cekLink('sheet', obj.sheetLaporan);
+      await DB.put('proyek', obj);
+    } catch (err) {
+      $('#errProyek').textContent = '✖ ' + err.message;
+      return;
+    } finally { btn.disabled = false; btn.textContent = 'Simpan'; }
+    if (DB.remote && p.id && (p.folderNota || '') !== obj.folderNota && obj.folderNota && S.lampiranMeta.some((l) => l.proyekId === p.id)) toast('Nota lama proyek ini dipindahkan ke folder baru');
     await muat();
     tutupModal();
     toast('Proyek disimpan');
     render();
   };
+}
+
+/* tombol "Cek" link Drive / Sheet di form */
+function pasangCekLink(root) {
+  $$('[data-cek]', root).forEach((b) => {
+    b.onclick = async () => {
+      const jenis = b.dataset.cek;
+      const inp = b.previousElementSibling;
+      const out = $(`[data-hasil="${jenis}"]`, root);
+      if (!inp.value.trim()) { out.innerHTML = '<span class="out">Isi link terlebih dahulu</span>'; return; }
+      if (!DB.remote) { out.innerHTML = '<span class="out">Hubungkan ke Google Sheets dulu di menu Pengaturan</span>'; return; }
+      out.textContent = '⏳ Memeriksa...';
+      try {
+        const info = await DB.cekLink(jenis, inp.value.trim());
+        out.innerHTML = `<span class="in">✔ ${jenis === 'folder' ? 'Folder' : 'Spreadsheet'} ditemukan: <b>${esc(info.nama)}</b></span> · <a href="${esc(info.url)}" target="_blank">buka</a>`;
+      } catch (e) { out.innerHTML = `<span class="out">✖ ${esc(e.message)}</span>`; }
+    };
+  });
 }
 
 async function hapusProyek(id) {
@@ -402,6 +446,10 @@ function halamanDetailProyek(id) {
       <div class="stat"><div class="label">Saldo Kas Proyek</div><div class="value ${h.saldo < 0 ? 'out' : ''}">${rp(h.saldo)}</div></div>
     </div>
     ${p.catatan ? `<div class="card"><b>Catatan:</b> ${esc(p.catatan)}</div>` : ''}
+    ${p.folderNota || p.sheetLaporan ? `<div class="card btn-row">
+      ${p.folderNota ? `<a class="btn" href="${esc(p.folderNota)}" target="_blank">📁 Folder Nota di Drive</a>` : ''}
+      ${p.sheetLaporan ? `<a class="btn" href="${esc(p.sheetLaporan)}" target="_blank">📊 Sheet Rekap Laporan</a>` : ''}
+    </div>` : ''}
     <div class="card"><h3>Buku Kas Proyek</h3>${tabelTransaksi(trx, { tampilProyek: false, saldoBerjalan: true })}</div>`;
 }
 
@@ -468,9 +516,22 @@ Pages.laporan = (arg) => {
       <label style="flex-direction:row;align-items:center"><input type="checkbox" data-f="nota" ${f.nota ? 'checked' : ''}> Sertakan foto nota</label>
       <label style="flex-direction:row;align-items:center"><input type="checkbox" data-f="ttd" ${f.ttd ? 'checked' : ''}> Kolom tanda tangan</label>
     </div>
+    <div class="card no-print filters-card" id="cardRekap">
+      <h3>📊 Kirim Rekap ke Google Sheet</h3>
+      ${DB.remote ? `<div class="filters">
+        <label style="flex:1;min-width:240px">Link Google Sheet tujuan ${f.proyek ? '(proyek ini)' : '(rekap semua proyek)'}
+          <input id="linkRekap" value="${esc(f.proyek ? proyekById(f.proyek)?.sheetLaporan || '' : S.setelan.sheetLaporan || '')}" placeholder="https://docs.google.com/spreadsheets/d/...">
+        </label>
+        <button class="btn primary" id="btnRekap">📊 Kirim Rekap</button>
+      </div>
+      <p class="small muted">Rekap ditulis ke tab <b>${esc(namaTabRekap(f))}</b>. Jika tab sudah ada, isinya diperbarui. Link otomatis diingat untuk ${f.proyek ? 'proyek ini' : 'rekap semua proyek'}.</p>
+      <p class="small" id="hasilRekap"></p>` : `<p class="small muted">Fitur ini aktif setelah aplikasi terhubung ke Google Sheets (menu Pengaturan → Penyimpanan Database).</p>`}
+    </div>
     <div class="report" id="report">${isiLaporan(f)}</div>`;
 };
 Pages.laporan.after = async () => {
+  const btnR = $('#btnRekap');
+  if (btnR) btnR.onclick = () => kirimRekap(Pages.laporan.f);
   $$('#fltLap [data-f]').forEach((el) => el.addEventListener('change', () => {
     Pages.laporan.f[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value;
     if (el.dataset.f === 'proyek') history.replaceState(null, '', el.value ? '#laporan/' + el.value : '#laporan');
@@ -577,6 +638,81 @@ function isiLaporan(f) {
       <div><span>Dibuat oleh,</span><span><b><u>${esc(st.pembuat)}</u></b></span></div>
       <div><span>Mengetahui,</span><span><b><u>${esc(st.penandatangan)}</u></b></span></div>
     </div>` : ''}`;
+}
+
+function namaTabRekap(f) {
+  const p = f.proyek ? proyekById(f.proyek) : null;
+  const per = f.dari || f.sampai ? ` ${f.dari || 'awal'} sd ${f.sampai || today()}` : '';
+  return `Rekap ${p ? p.kode || p.nama : 'Semua Proyek'}${per}`.slice(0, 90);
+}
+
+/* susun data rekap (dipakai untuk ditulis ke Google Sheet) */
+function modelRekap(f) {
+  const { trx, saldoAwal } = dataLaporan(f);
+  const p = f.proyek ? proyekById(f.proyek) : null;
+  const h = hitung(trx);
+  const st = S.setelan;
+  const periode = f.dari || f.sampai ? `${f.dari ? tglPanjang(f.dari) : 'Awal'} s/d ${f.sampai ? tglPanjang(f.sampai) : tglPanjang(today())}` : 'Seluruh periode';
+  const info = [['Proyek', p ? `${p.nama}${p.kode ? ' (' + p.kode + ')' : ''}` : 'Semua Proyek']];
+  if (p) info.push(['Klien', p.klien || '-'], ['Lokasi', p.lokasi || '-'], ['Nilai Kontrak', p.nilaiKontrak || 0], ['Anggaran (RAB)', p.anggaran || 0]);
+  info.push(['Periode', periode], ['Tanggal Laporan', tglPanjang(today())]);
+  const ringkasan = [];
+  if (f.dari) ringkasan.push([`Saldo Awal (per ${tglPanjang(f.dari)})`, saldoAwal]);
+  ringkasan.push(['Total Pemasukan', h.masuk], ['Total Pengeluaran', h.keluar], ['Saldo Akhir', saldoAwal + h.saldo], ['Jumlah Transaksi', `${trx.length} transaksi`]);
+  if (p && p.anggaran) {
+    const kel = sum(S.transaksi.filter((t) => t.proyekId === p.id && t.jenis === 'keluar'), (t) => t.jumlah);
+    ringkasan.push(['Realisasi Anggaran (kumulatif)', kel], ['Persentase Serapan', `${((kel / p.anggaran) * 100).toFixed(1)}%`], ['Sisa Anggaran', p.anggaran - kel]);
+    if (p.nilaiKontrak) ringkasan.push(['Estimasi Laba Kotor (Kontrak - Pengeluaran)', p.nilaiKontrak - kel]);
+  }
+  const perProyek = p ? null : (() => {
+    const rows = S.proyek.map((pr) => ({ pr, ...hitung(trx.filter((t) => t.proyekId === pr.id)) })).filter((r) => r.masuk || r.keluar)
+      .map((r) => [r.pr.nama, r.masuk, r.keluar, r.saldo, r.pr.anggaran ? `${((r.keluar / r.pr.anggaran) * 100).toFixed(1)}%` : '-']);
+    return { header: ['Proyek', 'Masuk', 'Keluar', 'Saldo', 'Serapan Anggaran'], rows, total: ['Total', h.masuk, h.keluar, h.saldo, ''] };
+  })();
+  let saldo = saldoAwal;
+  const header = ['No', 'Tanggal', ...(p ? [] : ['Proyek']), 'No. Nota', 'Kategori', 'Uraian', 'Pihak', 'Masuk', 'Keluar', 'Saldo', 'Bukti Nota'];
+  const iMasuk = header.indexOf('Masuk');
+  const rows = trx.map((t, i) => {
+    saldo += t.jenis === 'masuk' ? t.jumlah : -t.jumlah;
+    const pr = proyekById(t.proyekId);
+    return [i + 1, t.tanggal, ...(p ? [] : [pr ? pr.kode || pr.nama : '-']), t.noNota || '-', t.kategori, t.uraian, t.pihak || '',
+      t.jenis === 'masuk' ? t.jumlah : '', t.jenis === 'keluar' ? t.jumlah : '', saldo, lampiranTrx(t.id).map((l) => l.url).filter(Boolean)];
+  });
+  if (f.dari) rows.unshift(['', f.dari, ...(p ? [] : ['']), '', '', 'Saldo awal', '', '', '', saldoAwal, []]);
+  const total = Array(header.length - 1).fill('');
+  total[0] = 'Total'; total[iMasuk] = h.masuk; total[iMasuk + 1] = h.keluar; total[iMasuk + 2] = saldoAwal + h.saldo;
+  const tanpaNota = trx.filter((t) => t.jenis === 'keluar' && !lampiranTrx(t.id).length);
+  return {
+    tab: namaTabRekap(f), perusahaan: st.perusahaan, alamat: st.alamat, judul: 'LAPORAN KEUANGAN PROYEK',
+    info, ringkasan, perProyek,
+    katMasuk: rekapKategori(trx, 'masuk'), katKeluar: rekapKategori(trx, 'keluar'),
+    bukuKas: { header, rows, total, kolomUang: [iMasuk, iMasuk + 1, iMasuk + 2] },
+    catatan: tanpaNota.length ? [`Perhatian: ${tanpaNota.length} pengeluaran belum dilengkapi bukti nota (total ${rp(sum(tanpaNota, (t) => t.jumlah))}).`] : [],
+    ttd: f.ttd ? { pembuat: st.pembuat, penandatangan: st.penandatangan } : null,
+  };
+}
+
+async function kirimRekap(f) {
+  const link = $('#linkRekap').value.trim();
+  const out = $('#hasilRekap');
+  if (!link) { out.innerHTML = '<span class="out">Isi link Google Sheet tujuan terlebih dahulu</span>'; return; }
+  const btn = $('#btnRekap');
+  btn.disabled = true; out.textContent = '⏳ Menulis rekap ke Google Sheet...';
+  try {
+    const hasil = await DB.rekapSheet(link, modelRekap(f));
+    // ingat link untuk proyek ini / rekap semua proyek
+    if (f.proyek) {
+      const p = proyekById(f.proyek);
+      if (p && p.sheetLaporan !== link) { await DB.put('proyek', { ...p, sheetLaporan: link, diubah: Date.now() }); await muat(); }
+    } else if (S.setelan.sheetLaporan !== link) {
+      S.setelan = { ...S.setelan, sheetLaporan: link };
+      await DB.put('setelan', S.setelan);
+    }
+    out.innerHTML = `<span class="in">✔ Rekap berhasil ditulis ke <b>${esc(hasil.nama)}</b>, tab <b>${esc(hasil.tab)}</b></span> · <a href="${esc(hasil.url)}" target="_blank">Buka Google Sheet</a>`;
+    toast('Rekap terkirim ke Google Sheet');
+  } catch (e) {
+    out.innerHTML = `<span class="out">✖ ${esc(e.message)}</span>`;
+  } finally { btn.disabled = false; }
 }
 
 function unduh(nama, isi, tipe) {

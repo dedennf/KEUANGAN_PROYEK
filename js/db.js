@@ -119,6 +119,8 @@ function buatRemote(cfg) {
     async init() { Object.assign(mem, await call('all')); },
     refresh() { return this.init(); },
     ping: () => call('ping'),
+    cekLink: (jenis, link) => call('cekLink', { jenis, link }),
+    rekapSheet: (link, laporan) => call('rekapSheet', { link, laporan }),
     async all(store) { return mem[store].map((o) => ({ ...o })); },
     async get(store, id) {
       const o = mem[store].find((x) => x[keyOf(store)] === id);

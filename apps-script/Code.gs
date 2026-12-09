@@ -26,6 +26,7 @@ const SCHEMA = {
     ['id', 't'], ['kode', 't'], ['nama', 't'], ['klien', 't'], ['lokasi', 't'],
     ['nilaiKontrak', 'n'], ['anggaran', 'n'], ['tglMulai', 'd'], ['tglSelesai', 'd'],
     ['status', 't'], ['catatan', 't'], ['dibuat', 'n'], ['diubah', 'n'],
+    ['folderNota', 't'], ['sheetLaporan', 't'],
   ] },
   transaksi: { sheet: 'Transaksi', cols: [
     ['id', 't'], ['proyekId', 't'], ['jenis', 't'], ['tanggal', 'd'], ['kategori', 't'],
@@ -38,7 +39,7 @@ const SCHEMA = {
   ] },
   setelan: { sheet: 'Setelan', key: 'key', cols: [
     ['key', 't'], ['perusahaan', 't'], ['alamat', 't'], ['penandatangan', 't'], ['pembuat', 't'],
-    ['kategoriMasuk', 'j'], ['kategoriKeluar', 'j'],
+    ['kategoriMasuk', 'j'], ['kategoriKeluar', 'j'], ['sheetLaporan', 't'],
   ] },
 };
 
@@ -65,7 +66,7 @@ function doPost(e) {
   if (TOKEN === 'GANTI_DENGAN_KODE_RAHASIA_ANDA') return json({ ok: false, error: 'TOKEN di Apps Script belum diganti' });
   if (body.token !== TOKEN) return json({ ok: false, error: 'Kode rahasia (token) salah' });
 
-  const tulis = ['putMany', 'delMany', 'clear'].indexOf(body.action) >= 0;
+  const tulis = ['putMany', 'delMany', 'clear', 'rekapSheet'].indexOf(body.action) >= 0;
   const lock = LockService.getScriptLock();
   try {
     if (tulis) lock.waitLock(30000);
@@ -91,6 +92,8 @@ function handle(b) {
     case 'putMany': return putMany(b.store, b.objs || []);
     case 'delMany': return delMany(b.store, b.ids || []);
     case 'clear': return clearStore(b.store);
+    case 'cekLink': return cekLink(b.jenis, b.link);
+    case 'rekapSheet': return rekapSheet(b.link, b.laporan);
     case 'file': {
       const blob = DriveApp.getFileById(b.fileId).getBlob();
       return 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes());
@@ -119,6 +122,14 @@ function sheetOf(store) {
       .setValues([sc.cols.map(function (c) { return c[0]; })])
       .setFontWeight('bold').setBackground('#12243f').setFontColor('#ffffff');
     sh.setFrozenRows(1);
+  } else {
+    // versi baru menambah kolom di kanan: lengkapi header lama
+    const lastCol = sh.getLastColumn();
+    if (lastCol < sc.cols.length) {
+      sh.getRange(1, lastCol + 1, 1, sc.cols.length - lastCol)
+        .setValues([sc.cols.slice(lastCol).map(function (c) { return c[0]; })])
+        .setFontWeight('bold').setBackground('#12243f').setFontColor('#ffffff');
+    }
   }
   return sh;
 }
@@ -170,8 +181,15 @@ function putMany(store, objs) {
   const keys = daftarKunci(sh);
   const fmts = sc.cols.map(function (c) { return formatOf(c[1]); });
   const hasil = [];
+  const lamaProyek = store === 'proyek' ? bacaSemua('proyek') : [];
+  const pindahFolder = [];
   objs.forEach(function (o) {
     if (!o || !o[key]) throw new Error('Data tanpa ' + key);
+    if (store === 'proyek') {
+      const lama = lamaProyek.filter(function (p) { return p.id === o.id; })[0];
+      if (o.folderNota) folderDariLink(o.folderNota); // validasi: error bila tidak bisa diakses
+      if (lama && (lama.folderNota || '') !== (o.folderNota || '')) pindahFolder.push(o.id);
+    }
     if (store === 'lampiran') simpanFile(o);
     const row = sc.cols.map(function (c) { return toCell(o[c[0]], c[1]); });
     let idx = keys.indexOf(String(o[key]));
@@ -183,6 +201,13 @@ function putMany(store, objs) {
     const bersih = {};
     sc.cols.forEach(function (c) { if (o[c[0]] !== undefined) bersih[c[0]] = o[c[0]]; });
     hasil.push(bersih);
+  });
+  // link folder nota berubah: pindahkan nota lama ke folder baru (sebisanya)
+  pindahFolder.forEach(function (pid) {
+    const tujuan = folderProyek(pid);
+    bacaSemua('lampiran').forEach(function (l) {
+      if (l.proyekId === pid && l.fileId) { try { DriveApp.getFileById(l.fileId).moveTo(tujuan); } catch (e) { /* lewati */ } }
+    });
   });
   return hasil;
 }
@@ -218,7 +243,33 @@ function rootFolder() {
   return f;
 }
 
+function idDariLink(link) {
+  link = String(link || '').trim();
+  const m = /\/folders\/([\w-]{10,})/.exec(link) || /\/d\/([\w-]{10,})/.exec(link) ||
+    /[?&]id=([\w-]{10,})/.exec(link) || /^([\w-]{20,})$/.exec(link);
+  if (!m) throw new Error('Link tidak dikenali: ' + link);
+  return m[1];
+}
+
+function folderDariLink(link) {
+  try { return DriveApp.getFolderById(idDariLink(link)); }
+  catch (e) { throw new Error('Folder Drive tidak bisa diakses. Pastikan link benar dan folder dibagikan (Editor) ke akun pemilik Apps Script. (' + link + ')'); }
+}
+
+function sheetDariLink(link) {
+  try { return SpreadsheetApp.openById(idDariLink(link)); }
+  catch (e) { throw new Error('Google Sheet tidak bisa diakses. Pastikan link benar dan spreadsheet dibagikan (Editor) ke akun pemilik Apps Script. (' + link + ')'); }
+}
+
+function cekLink(jenis, link) {
+  if (jenis === 'folder') { const f = folderDariLink(link); return { nama: f.getName(), url: f.getUrl() }; }
+  const ss = sheetDariLink(link);
+  return { nama: ss.getName(), url: ss.getUrl() };
+}
+
 function folderProyek(proyekId) {
+  const p0 = bacaSemua('proyek').filter(function (x) { return x.id === proyekId; })[0];
+  if (p0 && p0.folderNota) return folderDariLink(p0.folderNota);
   const props = PropertiesService.getScriptProperties();
   const k = 'F_' + proyekId;
   const id = props.getProperty(k);
@@ -257,4 +308,98 @@ function buangFile(fileId) {
 
 function json(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------- Rekap laporan ke Google Sheet pilihan pengguna ----------
+   L (dari aplikasi): { tab, perusahaan, alamat, judul, info:[[label,nilai]], ringkasan:[[label,nilai]],
+     perProyek:{header,rows}|null, katMasuk:[[k,v]], katKeluar:[[k,v]],
+     bukuKas:{header,rows,total,kolomUang:[idx]}, catatan:[..], ttd:{pembuat,penandatangan} } */
+function rekapSheet(link, L) {
+  const ss = sheetDariLink(link);
+  const nama = String(L.tab || 'Rekap').replace(/[\[\]\*\?\/\\:]/g, ' ').slice(0, 90);
+  let sh = ss.getSheetByName(nama);
+  if (sh) sh.clear(); else sh = ss.insertSheet(nama);
+  const LEBAR = 11, RP = '"Rp" #,##0;[Red]-"Rp" #,##0';
+  let r = 1;
+
+  function baris(vals, opsi) {
+    opsi = opsi || {};
+    const rg = sh.getRange(r, 1, 1, vals.length);
+    rg.setValues([vals]);
+    if (opsi.bold) rg.setFontWeight('bold');
+    if (opsi.size) rg.setFontSize(opsi.size);
+    if (opsi.uang) opsi.uang.forEach(function (c) { sh.getRange(r, c + 1).setNumberFormat(RP); });
+    r++;
+  }
+  function judul(t) {
+    r++;
+    sh.getRange(r, 1, 1, LEBAR).setBackground('#12243f');
+    sh.getRange(r, 1).setValue(t).setFontWeight('bold').setFontColor('#ffffff');
+    r++;
+  }
+  function tabel(header, rows, kolomUang, total) {
+    sh.getRange(r, 1, 1, header.length).setValues([header]).setFontWeight('bold').setBackground('#e8efff');
+    r++;
+    if (rows.length) {
+      sh.getRange(r, 1, rows.length, header.length).setValues(rows);
+      (kolomUang || []).forEach(function (c) { sh.getRange(r, c + 1, rows.length, 1).setNumberFormat(RP); });
+      sh.getRange(r - 1, 1, rows.length + 1, header.length).setBorder(true, true, true, true, true, true, '#cccccc', SpreadsheetApp.BorderStyle.SOLID);
+      r += rows.length;
+    }
+    if (total) baris(total, { bold: true, uang: kolomUang });
+  }
+
+  baris([L.perusahaan], { bold: true, size: 14 });
+  if (L.alamat) baris([L.alamat]);
+  baris([L.judul || 'LAPORAN KEUANGAN PROYEK'], { bold: true, size: 12 });
+  r++;
+  (L.info || []).forEach(function (i) { baris([i[0], i[1]]); });
+
+  judul('A. RINGKASAN');
+  (L.ringkasan || []).forEach(function (i) { baris([i[0], i[1]], { uang: typeof i[1] === 'number' ? [1] : [] }); });
+
+  let huruf = 'B';
+  const lanjut = function () { const h = huruf; huruf = String.fromCharCode(huruf.charCodeAt(0) + 1); return h; };
+  if (L.perProyek && L.perProyek.rows.length) {
+    judul(lanjut() + '. REKAP PER PROYEK');
+    tabel(L.perProyek.header, L.perProyek.rows, [1, 2, 3], L.perProyek.total);
+  }
+  judul(lanjut() + '. REKAP PER KATEGORI');
+  const kat = function (label, rows) {
+    const tot = rows.reduce(function (a, b) { return a + b[1]; }, 0);
+    tabel([label, 'Jumlah', '%'], rows.map(function (x) { return [x[0], x[1], tot ? x[1] / tot : 0]; }), [1], ['Total', tot, rows.length ? 1 : 0]);
+    sh.getRange(r - rows.length - 1, 3, rows.length + 1, 1).setNumberFormat('0.0%');
+    r++;
+  };
+  kat('Kategori Pemasukan', L.katMasuk || []);
+  kat('Kategori Pengeluaran', L.katKeluar || []);
+
+  judul(lanjut() + '. BUKU KAS / RINCIAN TRANSAKSI');
+  const bk = L.bukuKas;
+  const kolNota = bk.header.length - 1; // kolom terakhir = daftar link nota
+  const awal = r + 1;
+  tabel(bk.header, bk.rows.map(function (x) { return x.slice(0, kolNota).concat(['']); }), bk.kolomUang, bk.total);
+  // link nota (bisa lebih dari satu per transaksi)
+  bk.rows.forEach(function (x, i) {
+    const links = x[kolNota] || [];
+    if (!links.length) return;
+    const teks = links.map(function (_, j) { return 'Nota ' + (j + 1); }).join(', ');
+    const rt = SpreadsheetApp.newRichTextValue().setText(teks);
+    let pos = 0;
+    links.forEach(function (u, j) { const t = 'Nota ' + (j + 1); rt.setLinkUrl(pos, pos + t.length, u); pos += t.length + 2; });
+    sh.getRange(awal + i, kolNota + 1).setRichTextValue(rt.build());
+  });
+  (L.catatan || []).forEach(function (c) { baris([c]); });
+
+  if (L.ttd) {
+    r += 2;
+    baris(['Dibuat oleh,', '', '', '', 'Mengetahui,']);
+    r += 3;
+    baris([L.ttd.pembuat, '', '', '', L.ttd.penandatangan], { bold: true });
+  }
+  baris(['Diperbarui otomatis dari aplikasi Keuangan Proyek: ' + Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'dd-MM-yyyy HH:mm')]);
+  sh.setColumnWidth(1, 160);
+  sh.autoResizeColumns(2, LEBAR - 1);
+  ss.setActiveSheet(sh);
+  return { url: ss.getUrl() + '#gid=' + sh.getSheetId(), nama: ss.getName(), tab: nama };
 }

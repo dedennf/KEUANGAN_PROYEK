@@ -52,6 +52,36 @@ Tidak perlu membuat OAuth Client ID atau Google Cloud Project. Semua dilakukan l
 > Keamanannya dijaga oleh **TOKEN**: permintaan tanpa TOKEN yang benar ditolak. Jangan bagikan TOKEN
 > selain ke orang yang memang boleh mengakses data keuangan.
 
+## Link Folder Nota & Sheet Rekap per Proyek
+
+Setiap proyek bisa memakai **folder Drive** dan **Google Sheet rekap** sendiri, misalnya milik klien atau Drive kantor yang berbeda.
+
+1. Buka menu **Proyek → Ubah** (atau saat membuat proyek baru), bagian **🔗 Link Google**:
+   - **Link Folder Google Drive untuk upload nota**: contoh `https://drive.google.com/drive/folders/1AbC...`
+   - **Link Google Sheet untuk rekap laporan**: contoh `https://docs.google.com/spreadsheets/d/1XyZ.../edit`
+2. Klik **Cek** untuk memastikan link bisa diakses, lalu **Simpan**.
+3. Mulai saat itu, foto nota proyek tersebut diunggah ke folder tadi.
+   Jika link folder diganti, nota lama proyek itu otomatis **dipindahkan** ke folder baru.
+   Jika dikosongkan, nota masuk ke folder bawaan `Nota Keuangan Proyek/<proyek>/`.
+4. Untuk rekap: buka **Laporan**, pilih proyek dan periode, lalu klik **📊 Kirim Rekap**.
+   Rekap ditulis ke tab `Rekap <kode proyek>` (atau `Rekap Semua Proyek`) di spreadsheet tujuan.
+   Jika tab sudah ada, isinya **diperbarui**. Link yang dipakai otomatis diingat.
+
+Isi tab rekap: kop perusahaan, info proyek & periode, ringkasan (masuk, keluar, saldo, serapan anggaran,
+estimasi laba), rekap per proyek, rekap per kategori (dengan %), buku kas lengkap dengan saldo berjalan dan
+**link "Nota 1, Nota 2" yang bisa diklik** ke file di Drive, peringatan pengeluaran tanpa nota, serta kolom tanda tangan.
+
+### Folder / Sheet milik akun Google lain
+
+Apps Script berjalan sebagai **akun pemilik skrip** (*Execute as: Me*). Jadi folder atau sheet di akun lain
+(atau di Shared Drive) harus **dibagikan ke akun tersebut sebagai Editor**:
+klik kanan folder/sheet → **Share** → masukkan email akun pemilik Apps Script → pilih **Editor** → Send.
+Setelah itu klik **Cek** di aplikasi. Jika muncul ✔, link siap dipakai.
+
+> Pengguna yang sudah memasang versi sebelumnya: tempel ulang `Code.gs` versi terbaru, lalu
+> **Deploy → Manage deployments → ✏ Edit → Version: New version → Deploy**. Kolom baru
+> (`folderNota`, `sheetLaporan`) akan ditambahkan otomatis di sheet `Proyek` dan `Setelan`.
+
 ## Jika Mengubah Code.gs
 
 Setiap kali mengubah kode, buat versi baru: **Deploy → Manage deployments → ✏ Edit → Version: New version → Deploy**.
@@ -61,10 +91,10 @@ URL tetap sama.
 
 | Sheet | Kolom |
 |---|---|
-| Proyek | id, kode, nama, klien, lokasi, nilaiKontrak, anggaran, tglMulai, tglSelesai, status, catatan, dibuat, diubah |
+| Proyek | id, kode, nama, klien, lokasi, nilaiKontrak, anggaran, tglMulai, tglSelesai, status, catatan, dibuat, diubah, folderNota, sheetLaporan |
 | Transaksi | id, proyekId, jenis (masuk/keluar), tanggal, kategori, uraian, jumlah, metode, noNota, pihak, dibuat, diubah |
 | Lampiran | id, transaksiId, proyekId, nama, tipe, fileId, url (link Drive), ukuran, dibuat |
-| Setelan | key, perusahaan, alamat, penandatangan, pembuat, kategoriMasuk, kategoriKeluar |
+| Setelan | key, perusahaan, alamat, penandatangan, pembuat, kategoriMasuk, kategoriKeluar, sheetLaporan |
 
 Catatan:
 - **Jangan mengubah urutan kolom atau kolom `id`.** Menambah sheet baru (misalnya pivot/grafik) atau kolom di paling kanan aman.
@@ -82,6 +112,7 @@ Catatan:
 | `Tidak bisa terhubung` | Periksa internet. Mode Google Sheets butuh koneksi online |
 | Foto nota lambat tampil | Wajar saat pertama dibuka. Setelah itu foto disimpan di cache perangkat |
 | Error `Authorization is required` | Jalankan ulang fungsi `setup` dan izinkan akses |
+| `Folder Drive / Google Sheet tidak bisa diakses` | Link salah, atau folder/sheet belum di-Share sebagai **Editor** ke akun pemilik Apps Script |
 
 Kuota gratis Google Apps Script (akun Gmail biasa) cukup untuk pemakaian proyek kecil hingga menengah,
 misalnya ratusan transaksi per hari. Rinciannya ada di <https://developers.google.com/apps-script/guides/services/quotas>.

@@ -24,10 +24,10 @@ Pertama kali, klik **"Coba dengan data contoh"** di Dashboard untuk melihat cont
 | Menu | Fungsi |
 |---|---|
 | Dashboard | Total masuk/keluar/saldo, serapan anggaran tiap proyek, transaksi terakhir |
-| Proyek | Data proyek (kode, klien, lokasi, nilai kontrak, RAB, status) + buku kas per proyek |
+| Proyek | Data proyek (kode, klien, lokasi, nilai kontrak, RAB, status) + buku kas per proyek. **Link folder Drive untuk nota & link Google Sheet rekap bisa diisi berbeda tiap proyek** |
 | Transaksi | Catat pemasukan/pengeluaran, kategori, no. nota, vendor, metode bayar, **unggah foto/PDF nota** (kamera HP bisa langsung dipakai). Filter & pencarian |
 | Galeri Nota | Semua bukti nota per proyek, klik untuk memperbesar |
-| Laporan | Ringkasan, rekap per proyek, rekap per kategori + grafik, buku kas dengan saldo berjalan, peringatan pengeluaran tanpa nota, lampiran foto nota, kolom tanda tangan. **Cetak / Simpan PDF** dan **Ekspor CSV** |
+| Laporan | **Kirim rekap ke Google Sheet** pilihan Anda (per proyek / semua proyek). Ringkasan, rekap per proyek, rekap per kategori + grafik, buku kas dengan saldo berjalan, peringatan pengeluaran tanpa nota, lampiran foto nota, kolom tanda tangan. **Cetak / Simpan PDF** dan **Ekspor CSV** |
 | Pengaturan | Kop laporan, nama penandatangan, daftar kategori, **backup/restore** (termasuk foto) |
 
 ## Penyimpanan Data (2 mode)
